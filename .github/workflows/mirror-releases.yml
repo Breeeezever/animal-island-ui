@@ -1,0 +1,318 @@
+name: Mirror upstream releases
+
+on:
+    schedule:
+        - cron: '43 4 * * *'
+    workflow_dispatch:
+
+permissions:
+    contents: write
+
+concurrency:
+    group: mirror-releases
+    cancel-in-progress: false
+
+jobs:
+    mirror:
+        if: github.ref_name == github.event.repository.default_branch
+        runs-on: ubuntu-latest
+        timeout-minutes: 90
+        env:
+            GH_TOKEN: ${{ github.token }}
+            RELEASE_TAG_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+            UPSTREAM: 'guokaigdg/animal-island-ui'
+            MODE: 'all'
+            SKIP_TAGS: ''
+            MAX_RELEASES: '12'
+            MAX_MIB: '2048'
+            MAX_MINUTES: '75'
+        steps:
+            - name: Mirror releases and resume missing assets
+              shell: bash
+              run: |
+                  python3 -u - <<'PY'
+                  import base64
+                  import hashlib
+                  import json
+                  import os
+                  from pathlib import Path
+                  import subprocess
+                  import tempfile
+                  import time
+                  from urllib.error import HTTPError, URLError
+                  from urllib.parse import quote, urlencode
+                  from urllib.request import Request, urlopen
+
+                  TOKEN = os.environ["GH_TOKEN"]
+                  TAG_TOKEN = os.environ.get("RELEASE_TAG_TOKEN") or TOKEN
+                  SOURCE = os.environ["UPSTREAM"]
+                  TARGET = os.environ["GITHUB_REPOSITORY"]
+                  MODE = os.environ["MODE"]
+                  SKIP_TAGS = set(os.environ["SKIP_TAGS"].split())
+                  MAX_RELEASES = int(os.environ["MAX_RELEASES"])
+                  MAX_BYTES = int(os.environ.get("REQUESTED_MAX_MIB") or os.environ["MAX_MIB"]) * 1024**2
+                  REQUESTED_TAGS = set(os.environ.get("REQUESTED_TAGS", "").split())
+                  if MAX_BYTES <= 0:
+                      raise ValueError("The transfer budget must be positive.")
+                  DEADLINE = time.monotonic() + int(os.environ["MAX_MINUTES"]) * 60
+                  API = "https://api.github.com/"
+                  MARKER = f"<!-- fork-release-mirror:{SOURCE} -->"
+
+                  def request(url, method="GET", payload=None, upload=None, token=TOKEN):
+                      headers = {
+                          "Authorization": f"Bearer {token}",
+                          "Accept": "application/vnd.github+json",
+                          "User-Agent": "fork-release-mirror",
+                          "X-GitHub-Api-Version": "2022-11-28",
+                      }
+                      if payload is not None:
+                          payload = json.dumps(payload).encode()
+                          headers["Content-Type"] = "application/json"
+                      if upload is not None:
+                          headers["Content-Type"] = "application/octet-stream"
+                          headers["Content-Length"] = str(os.fstat(upload.fileno()).st_size)
+                      req = Request(url, data=upload if upload is not None else payload, headers=headers, method=method)
+                      for attempt in range(3 if method == "GET" else 1):
+                          try:
+                              with urlopen(req, timeout=150) as response:
+                                  raw = response.read()
+                                  return (json.loads(raw) if raw else None), response.headers.get("Link", "")
+                          except HTTPError as error:
+                              if method == "GET" and attempt < 2 and error.code in {429, 500, 502, 503, 504}:
+                                  delay = error.headers.get("Retry-After", "")
+                                  if delay.isdecimal() and int(delay) > 60:
+                                      raise
+                                  time.sleep(int(delay) if delay.isdecimal() else 4 * (attempt + 1))
+                                  continue
+                              raise
+                          except (OSError, URLError):
+                              if method != "GET" or attempt == 2:
+                                  raise
+                              time.sleep(4 * (attempt + 1))
+
+                  def get(path):
+                      return request(API + path)[0]
+
+                  def page(path):
+                      url = API + path + "?per_page=100"
+                      while url:
+                          items, links = request(url)
+                          yield from items
+                          url = next((part.split(">;", 1)[0].strip()[1:] for part in links.split(",") if 'rel="next"' in part), "")
+
+                  def git(*args, authenticated=False, token=TOKEN):
+                      command = ["git", "-c", "http.version=HTTP/1.1"]
+                      env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+                      if authenticated:
+                          header = "Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+                          env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0=header)
+                      result = subprocess.run(command + list(args), env=env, check=True, stdout=subprocess.PIPE, text=True, timeout=420)
+                      return result.stdout
+
+                  def tags(repo):
+                      output = git("ls-remote", "--tags", f"https://github.com/{repo}.git", authenticated=repo == TARGET)
+                      return dict((ref, sha) for sha, ref in (line.split("\t", 1) for line in output.splitlines()))
+
+                  def same_asset(first, second):
+                      return first["state"] == "uploaded" and first["size"] == second["size"] and (
+                          not first.get("digest") or not second.get("digest") or first["digest"] == second["digest"]
+                      )
+
+                  def owns_draft(release):
+                      return release.get("author", {}).get("login") == "github-actions[bot]" and (
+                          release.get("body") or ""
+                      ).endswith(MARKER)
+
+                  def select_releases(upstream, dest):
+                      if REQUESTED_TAGS:
+                          selected = [rel for rel in upstream if rel["tag_name"] in REQUESTED_TAGS]
+                          absent = REQUESTED_TAGS - {rel["tag_name"] for rel in selected}
+                          if absent:
+                              raise ValueError(f"Unknown or excluded upstream tags: {sorted(absent)!r}")
+                          return selected
+                      if MODE == "all":
+                          return upstream
+                      if MODE == "latest-pair":
+                          stable = next((rel for rel in upstream if not rel["prerelease"]), None)
+                          preview = next((rel for rel in upstream if rel["prerelease"]), None)
+                          selected = [rel for rel in (stable, preview) if rel]
+                      elif MODE == "latest-families":
+                          studio = next((rel for rel in upstream if rel["tag_name"].startswith("studio-")), None)
+                          cli = next((rel for rel in upstream if not rel["tag_name"].startswith("studio-")), None)
+                          selected = [rel for rel in (cli, studio) if rel]
+                      else:
+                          raise ValueError(f"Unknown mirror mode: {MODE}")
+                      selected_ids = {rel["id"] for rel in selected}
+                      return selected + [
+                          rel for rel in upstream
+                          if rel["id"] not in selected_ids and (target := dest.get(rel["tag_name"]))
+                          and target["draft"] and owns_draft(target)
+                      ]
+
+                  def ensure_tag(tag, upstream, target):
+                      ref = f"refs/tags/{tag}"
+                      sha = upstream.get(ref)
+                      if not sha:
+                          raise RuntimeError("upstream has no Git tag")
+                      if ref in target:
+                          if target.get(ref + "^{}", target[ref]) != upstream.get(ref + "^{}", sha):
+                              raise RuntimeError("fork tag points to a different commit")
+                          return
+                      try:
+                          request(API + f"repos/{TARGET}/git/refs", "POST", {"ref": ref, "sha": sha}, token=TAG_TOKEN)
+                      except HTTPError as error:
+                          if error.code not in {403, 422}:
+                              raise
+                          # Try Git transport when this reference cannot be created through the API.
+                          git("fetch", "--no-tags", f"https://github.com/{SOURCE}.git", f"+{ref}:refs/mirror/tag")
+                          if git("rev-parse", "refs/mirror/tag").strip() != sha:
+                              raise RuntimeError("upstream tag moved during sync")
+                          git("push", f"https://github.com/{TARGET}.git", f"refs/mirror/tag:{ref}", authenticated=True, token=TAG_TOKEN)
+                      target[ref] = sha
+                      if ref + "^{}" in upstream:
+                          target[ref + "^{}"] = upstream[ref + "^{}"]
+
+                  def transfer(asset, release, directory):
+                      file = directory / "asset.bin"
+                      name = asset["name"]
+                      download = API + f"repos/{SOURCE}/releases/assets/{asset['id']}"
+                      # curl strips credentials on redirects to the separate asset host.
+                      try:
+                          subprocess.run([
+                              "curl", "--fail", "--silent", "--show-error", "--location",
+                              "--connect-timeout", "15", "--max-time", "400", "--retry", "3",
+                              "--retry-delay", "3", "--retry-max-time", "450",
+                              "-H", f"Authorization: Bearer {TOKEN}", "-H", "Accept: application/octet-stream",
+                              "-o", str(file), download,
+                          ], check=True, timeout=500)
+                          if file.stat().st_size != asset["size"]:
+                              raise RuntimeError(f"{name!r}: download size differs")
+                          if (asset.get("digest") or "").startswith("sha256:"):
+                              with file.open("rb") as stream:
+                                  digest = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+                              if digest != asset["digest"]:
+                                  raise RuntimeError(f"{name!r}: source checksum differs")
+                          query = {"name": name}
+                          if asset.get("label"):
+                              query["label"] = asset["label"]
+                          upload_url = f"https://uploads.github.com/repos/{TARGET}/releases/{release['id']}/assets"
+                          try:
+                              with file.open("rb") as stream:
+                                  result, _ = request(upload_url + "?" + urlencode(query), "POST", upload=stream)
+                          except (HTTPError, OSError, URLError) as error:
+                              # A response can fail after GitHub has stored the asset.
+                              assets = list(page(f"repos/{TARGET}/releases/{release['id']}/assets"))
+                              result = next((item for item in assets if item["name"] == name), None)
+                              if not result or not same_asset(result, asset):
+                                  raise RuntimeError(f"{name!r}: upload failed: {error}") from error
+                          if result["name"] != name or not same_asset(result, asset):
+                              raise RuntimeError(f"{name!r}: uploaded asset validation failed")
+                      finally:
+                          file.unlink(missing_ok=True)
+
+                  def mirror(directory):
+                      dest = {rel["tag_name"]: rel for rel in page(f"repos/{TARGET}/releases")}
+                      upstream = []
+                      for rel in page(f"repos/{SOURCE}/releases"):
+                          if not rel["draft"] and rel["tag_name"] not in SKIP_TAGS:
+                              upstream.append(rel)
+                          if MODE != "all" and not REQUESTED_TAGS and len(upstream) >= 100:
+                              break
+                      if MODE != "all" and not REQUESTED_TAGS:
+                          listed = {rel["tag_name"] for rel in upstream}
+                          for tag, local in dest.items():
+                              if local["draft"] and owns_draft(local) and tag not in listed and tag not in SKIP_TAGS:
+                                  try:
+                                      rel = get(f"repos/{SOURCE}/releases/tags/{quote(tag, safe='')}")
+                                      if not rel["draft"]:
+                                          upstream.append(rel)
+                                  except HTTPError as error:
+                                      if error.code != 404:
+                                          raise
+                      upstream.sort(key=lambda rel: rel["published_at"] or rel["created_at"], reverse=True)
+                      try:
+                          latest = get(f"repos/{SOURCE}/releases/latest")["tag_name"]
+                      except HTTPError as error:
+                          if error.code != 404:
+                              raise
+                          latest = None
+                      source_tags = target_tags = None
+                      attempted = transferred = 0
+                      failures = []
+                      for rel in select_releases(upstream, dest):
+                          tag = rel["tag_name"]
+                          local = dest.get(tag)
+                          if local and local["draft"] and not owns_draft(local):
+                              print(f"Preserving existing draft {tag!r}", flush=True)
+                              continue
+                          wanted = {a["name"]: a for a in rel["assets"] if a["state"] == "uploaded"}
+                          have = {a["name"]: a for a in local["assets"]} if local else {}
+                          missing = [a for name, a in wanted.items() if name not in have or not same_asset(have[name], a)]
+                          if local and not local["draft"]:
+                              conflicts = [a["name"] for a in missing if a["name"] in have]
+                              if conflicts:
+                                  print(f"::warning::{tag!r}: existing assets differ and were preserved: {conflicts!r}", flush=True)
+                              missing = [a for a in missing if a["name"] not in have]
+                              if not missing:
+                                  continue
+                          if attempted >= MAX_RELEASES or time.monotonic() >= DEADLINE:
+                              print("Run budget reached. Pending releases will be revisited.", flush=True)
+                              break
+                          attempted += 1
+                          print(f"Syncing {tag!r}, {len(missing)} assets to check", flush=True)
+                          metadata = {
+                              "tag_name": tag,
+                              "name": rel["name"] or tag,
+                              "body": ((rel.get("body") or "") + "\n\n" + MARKER).lstrip("\n"),
+                              "prerelease": rel["prerelease"],
+                              "make_latest": "true" if tag == latest and not rel["prerelease"] else "false",
+                          }
+                          try:
+                              if source_tags is None or target_tags is None:
+                                  source_tags, target_tags = tags(SOURCE), tags(TARGET)
+                              # Preserve an existing release and its assets if GitHub cannot change it.
+                              if local and local.get("immutable"):
+                                  print(f"::warning::{tag!r}: existing release is immutable; missing assets cannot be added.", flush=True)
+                                  continue
+                              if local and not local["draft"]:
+                                  try:
+                                      ensure_tag(tag, source_tags, target_tags)
+                                  except RuntimeError as error:
+                                      print(f"::warning::{tag!r}: {error}; existing release was preserved.", flush=True)
+                                      continue
+                              else:
+                                  ensure_tag(tag, source_tags, target_tags)
+                              if not local:
+                                  local, _ = request(API + f"repos/{TARGET}/releases", "POST", dict(metadata, draft=True))
+                              for asset in missing:
+                                  name = asset["name"]
+                                  existing = have.get(name)
+                                  if existing and existing["state"] == "starter" and local["draft"] and owns_draft(local):
+                                      request(API + f"repos/{TARGET}/releases/assets/{existing['id']}", "DELETE")
+                                  elif existing:
+                                      raise RuntimeError(f"existing asset {name!r} differs; kept in place")
+                                  if (transferred and transferred + asset["size"] > MAX_BYTES) or time.monotonic() >= DEADLINE:
+                                      print("Transfer budget reached. The next run will resume this release.", flush=True)
+                                      if failures:
+                                          raise SystemExit(1)
+                                      return
+                                  transfer(asset, local, directory)
+                                  transferred += asset["size"]
+                              if local["draft"]:
+                                  request(API + f"repos/{TARGET}/releases/{local['id']}", "PATCH", dict(metadata, draft=False))
+                              print(f"Complete: {tag!r}", flush=True)
+                          except (HTTPError, OSError, URLError, RuntimeError, subprocess.SubprocessError) as error:
+                              detail = f"{tag!r}: {error}"
+                              if isinstance(error, HTTPError):
+                                  detail += " " + error.read(512).decode(errors="replace").replace("\n", " ")
+                              print(detail, flush=True)
+                              failures.append(detail)
+                      print(f"Checked {len(upstream)} upstream releases and transferred {transferred / 1024**2:.0f} MiB.", flush=True)
+                      if failures:
+                          raise SystemExit(1)
+
+                  with tempfile.TemporaryDirectory(prefix="fork-release-") as temp:
+                      os.chdir(temp)
+                      git("init", "--bare", "--quiet")
+                      mirror(Path(temp))
+                  PY
