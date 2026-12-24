@@ -19,7 +19,7 @@ jobs:
         timeout-minutes: 90
         env:
             GH_TOKEN: ${{ github.token }}
-            RELEASE_TAG_TOKEN: ${{ secrets.UPSTREAM_SYNC_TOKEN }}
+            RELEASE_DEPLOY_KEY: ${{ secrets.UPSTREAM_RELEASE_DEPLOY_KEY }}
             UPSTREAM: 'guokaigdg/animal-island-ui'
             MODE: 'all'
             SKIP_TAGS: ''
@@ -35,6 +35,7 @@ jobs:
                   import hashlib
                   import json
                   import os
+                  import shlex
                   from pathlib import Path
                   import subprocess
                   import tempfile
@@ -44,7 +45,8 @@ jobs:
                   from urllib.request import Request, urlopen
 
                   TOKEN = os.environ["GH_TOKEN"]
-                  TAG_TOKEN = os.environ.get("RELEASE_TAG_TOKEN") or TOKEN
+                  DEPLOY_KEY = os.environ.pop("RELEASE_DEPLOY_KEY", "")
+                  SSH_TARGET = f"ssh://git@ssh.github.com:443/{os.environ['GITHUB_REPOSITORY']}.git"
                   SOURCE = os.environ["UPSTREAM"]
                   TARGET = os.environ["GITHUB_REPOSITORY"]
                   MODE = os.environ["MODE"]
@@ -58,9 +60,9 @@ jobs:
                   API = "https://api.github.com/"
                   MARKER = f"<!-- fork-release-mirror:{SOURCE} -->"
 
-                  def request(url, method="GET", payload=None, upload=None, token=TOKEN):
+                  def request(url, method="GET", payload=None, upload=None):
                       headers = {
-                          "Authorization": f"Bearer {token}",
+                          "Authorization": f"Bearer {TOKEN}",
                           "Accept": "application/vnd.github+json",
                           "User-Agent": "fork-release-mirror",
                           "X-GitHub-Api-Version": "2022-11-28",
@@ -100,17 +102,46 @@ jobs:
                           yield from items
                           url = next((part.split(">;", 1)[0].strip()[1:] for part in links.split(",") if 'rel="next"' in part), "")
 
-                  def git(*args, authenticated=False, token=TOKEN):
+                  def git(*args, authenticated=False, ssh=False):
                       command = ["git", "-c", "http.version=HTTP/1.1"]
                       env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
                       if authenticated:
-                          header = "Authorization: Basic " + base64.b64encode(f"x-access-token:{token}".encode()).decode()
+                          header = "Authorization: Basic " + base64.b64encode(f"x-access-token:{TOKEN}".encode()).decode()
                           env.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader", GIT_CONFIG_VALUE_0=header)
-                      result = subprocess.run(command + list(args), env=env, check=True, stdout=subprocess.PIPE, text=True, timeout=420)
-                      return result.stdout
+                      if ssh:
+                          env["GIT_SSH_COMMAND"] = shlex.join([
+                              "ssh", "-F", "/dev/null", "-i", str(Path("deploy-key").resolve()),
+                              "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+                              "-o", "StrictHostKeyChecking=yes",
+                              "-o", f"UserKnownHostsFile={Path('known-hosts').resolve()}",
+                          ])
+                      for attempt in range(3):
+                          result = subprocess.run(command + list(args), env=env, capture_output=True, text=True, timeout=420)
+                          if result.returncode == 0:
+                              return result.stdout
+                          if attempt == 2 or not any(message in result.stderr.lower() for message in (
+                              "could not resolve host", "failed to connect", "timed out", "server error",
+                              "early eof", "connection reset", "connection closed", "requested url returned error: 5",
+                          )):
+                              raise RuntimeError(result.stderr.strip() or f"git {args[0]} exited {result.returncode}")
+                          time.sleep(4 * (attempt + 1))
+
+                  def initialize_deploy_key():
+                      if not DEPLOY_KEY:
+                          return
+                      descriptor = os.open("deploy-key", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                      with os.fdopen(descriptor, "w") as stream:
+                          stream.write(DEPLOY_KEY.rstrip() + "\n")
+                      Path("known-hosts").write_text(
+                          "[ssh.github.com]:443 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl\n",
+                          encoding="ascii",
+                      )
 
                   def tags(repo):
-                      output = git("ls-remote", "--tags", f"https://github.com/{repo}.git", authenticated=repo == TARGET)
+                      if repo == TARGET and DEPLOY_KEY:
+                          output = git("ls-remote", "--tags", SSH_TARGET, ssh=True)
+                      else:
+                          output = git("ls-remote", "--tags", f"https://github.com/{repo}.git", authenticated=repo == TARGET)
                       return dict((ref, sha) for sha, ref in (line.split("\t", 1) for line in output.splitlines()))
 
                   def same_asset(first, second):
@@ -149,25 +180,23 @@ jobs:
                           and target["draft"] and owns_draft(target)
                       ]
 
+                  def resolved_tag(refs, ref):
+                      return refs.get(ref + "^{}", refs.get(ref))
+
                   def ensure_tag(tag, upstream, target):
                       ref = f"refs/tags/{tag}"
                       sha = upstream.get(ref)
                       if not sha:
                           raise RuntimeError("upstream has no Git tag")
                       if ref in target:
-                          if target.get(ref + "^{}", target[ref]) != upstream.get(ref + "^{}", sha):
-                              raise RuntimeError("fork tag points to a different commit")
                           return
-                      try:
-                          request(API + f"repos/{TARGET}/git/refs", "POST", {"ref": ref, "sha": sha}, token=TAG_TOKEN)
-                      except HTTPError as error:
-                          if error.code not in {403, 422}:
-                              raise
-                          # Try Git transport when this reference cannot be created through the API.
+                      if DEPLOY_KEY:
                           git("fetch", "--no-tags", f"https://github.com/{SOURCE}.git", f"+{ref}:refs/mirror/tag")
                           if git("rev-parse", "refs/mirror/tag").strip() != sha:
                               raise RuntimeError("upstream tag moved during sync")
-                          git("push", f"https://github.com/{TARGET}.git", f"refs/mirror/tag:{ref}", authenticated=True, token=TAG_TOKEN)
+                          git("push", SSH_TARGET, f"refs/mirror/tag:{ref}", ssh=True)
+                      else:
+                          request(API + f"repos/{TARGET}/git/refs", "POST", {"ref": ref, "sha": sha})
                       target[ref] = sha
                       if ref + "^{}" in upstream:
                           target[ref + "^{}"] = upstream[ref + "^{}"]
@@ -239,6 +268,7 @@ jobs:
                       source_tags = target_tags = None
                       attempted = transferred = 0
                       failures = []
+                      tag_conflicts = []
                       for rel in select_releases(upstream, dest):
                           tag = rel["tag_name"]
                           local = dest.get(tag)
@@ -255,6 +285,12 @@ jobs:
                               missing = [a for a in missing if a["name"] not in have]
                               if not missing:
                                   continue
+                          if source_tags is None or target_tags is None:
+                              source_tags, target_tags = tags(SOURCE), tags(TARGET)
+                          ref = f"refs/tags/{tag}"
+                          if ref in target_tags and resolved_tag(target_tags, ref) != resolved_tag(source_tags, ref):
+                              tag_conflicts.append(tag)
+                              continue
                           if attempted >= MAX_RELEASES or time.monotonic() >= DEADLINE:
                               print("Run budget reached. Pending releases will be revisited.", flush=True)
                               break
@@ -268,20 +304,10 @@ jobs:
                               "make_latest": "true" if tag == latest and not rel["prerelease"] else "false",
                           }
                           try:
-                              if source_tags is None or target_tags is None:
-                                  source_tags, target_tags = tags(SOURCE), tags(TARGET)
-                              # Preserve an existing release and its assets if GitHub cannot change it.
                               if local and local.get("immutable"):
                                   print(f"::warning::{tag!r}: existing release is immutable; missing assets cannot be added.", flush=True)
                                   continue
-                              if local and not local["draft"]:
-                                  try:
-                                      ensure_tag(tag, source_tags, target_tags)
-                                  except RuntimeError as error:
-                                      print(f"::warning::{tag!r}: {error}; existing release was preserved.", flush=True)
-                                      continue
-                              else:
-                                  ensure_tag(tag, source_tags, target_tags)
+                              ensure_tag(tag, source_tags, target_tags)
                               if not local:
                                   local, _ = request(API + f"repos/{TARGET}/releases", "POST", dict(metadata, draft=True))
                               for asset in missing:
@@ -293,6 +319,7 @@ jobs:
                                       raise RuntimeError(f"existing asset {name!r} differs; kept in place")
                                   if (transferred and transferred + asset["size"] > MAX_BYTES) or time.monotonic() >= DEADLINE:
                                       print("Transfer budget reached. The next run will resume this release.", flush=True)
+                                      report_conflicts(tag_conflicts)
                                       if failures:
                                           raise SystemExit(1)
                                       return
@@ -308,11 +335,24 @@ jobs:
                               print(detail, flush=True)
                               failures.append(detail)
                       print(f"Checked {len(upstream)} upstream releases and transferred {transferred / 1024**2:.0f} MiB.", flush=True)
+                      report_conflicts(tag_conflicts)
                       if failures:
                           raise SystemExit(1)
+
+                  def report_conflicts(tags):
+                      if not tags:
+                          return
+                      print(f"::warning::{len(tags)} existing fork tags point to different commits. Kept the original fork refs.", flush=True)
+                      summary = os.environ.get("GITHUB_STEP_SUMMARY")
+                      if summary:
+                          with open(summary, "a", encoding="utf-8") as stream:
+                              stream.write("### Existing tag conflicts\n\n")
+                              stream.write("These releases have pending assets or metadata and require a tag review.\n\n")
+                              stream.write("\n".join(f"- {tag}" for tag in tags) + "\n")
 
                   with tempfile.TemporaryDirectory(prefix="fork-release-") as temp:
                       os.chdir(temp)
                       git("init", "--bare", "--quiet")
+                      initialize_deploy_key()
                       mirror(Path(temp))
                   PY
