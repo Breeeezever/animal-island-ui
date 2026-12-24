@@ -12,76 +12,124 @@ concurrency:
     group: sync-upstream-anchored
     cancel-in-progress: false
 
-env:
-    UPSTREAM: 'guokaigdg/animal-island-ui'
-    UPSTREAM_BRANCH: 'main'
-
 jobs:
     sync:
+        if: github.ref_name == github.event.repository.default_branch
         runs-on: ubuntu-latest
         timeout-minutes: 30
+        env:
+            GH_TOKEN: ${{ github.token }}
+            UPSTREAM: 'guokaigdg/animal-island-ui'
+            UPSTREAM_BRANCH: 'main'
+            FORK_BRANCH: 'main'
+            BIWEEKLY: 'false'
+            SNAPSHOT_BASE: ''
         steps:
-            - uses: actions/checkout@v6
-              with:
-                  fetch-depth: 0
-
-            - name: Backup anchor (tag current state)
+            - name: Sync and verify the default branch
+              shell: bash
               run: |
-                  TAG="backup/$(date -u +%Y-%m-%d)"
-                  if git ls-remote --exit-code origin "refs/tags/$TAG" >/dev/null 2>&1; then
-                    echo "Anchor $TAG already exists, skip."
-                  else
-                    git tag "$TAG"
-                    git push origin "$TAG"
-                    echo "Anchor created: $TAG -> $(git rev-parse HEAD)"
+                  set -euo pipefail
+                  if [[ "$BIWEEKLY" == true && "$GITHUB_EVENT_NAME" == schedule ]]; then
+                    # Wednesday UTC, every second week from 2026-12-16. Allow for queued starts.
+                    now=$(date -u +%s)
+                    reference=$(date -u -d '2026-12-13' +%s)
+                    if (( ((now - reference) / 604800) % 2 != 0 )); then
+                      echo "Skipping this week of the biweekly schedule."
+                      exit 0
+                    fi
                   fi
 
-            - name: Guard checks
-              run: |
-                  git remote add upstream "https://github.com/${UPSTREAM}.git"
-                  git fetch upstream "$UPSTREAM_BRANCH"
-                  if ! git merge-base HEAD "upstream/$UPSTREAM_BRANCH" >/dev/null 2>&1; then
-                    echo "::error::No common ancestor - upstream history may have been rewritten, aborting."; exit 1
-                  fi
-                  BEFORE=$(git ls-tree -r --name-only HEAD | wc -l)
-                  AFTER=$(git ls-tree -r --name-only "upstream/$UPSTREAM_BRANCH" | wc -l)
-                  echo "File count: $BEFORE -> $AFTER"
-                  if [ "$BEFORE" -gt 5 ] && [ "$AFTER" -lt $((BEFORE * 30 / 100)) ]; then
-                    echo "::error::File count dropped sharply $BEFORE -> $AFTER - upstream branch may have been wiped, aborting."; exit 1
-                  fi
+                  retry() {
+                    local delay result
+                    for delay in 0 5 20; do
+                      sleep "$delay"
+                      if "$@"; then return 0; else result=$?; fi
+                    done
+                    return "$result"
+                  }
 
-            - name: Merge upstream (merge-only, workflows frozen)
-              run: |
-                  git config user.name "github-actions[bot]"
-                  git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-                  # upstream has nothing new: stop here
-                  if git merge-base --is-ancestor "upstream/$UPSTREAM_BRANCH" HEAD; then
+                  cd "$(mktemp -d "$RUNNER_TEMP/fork-sync.XXXXXXXX")"
+                  git init --quiet
+                  git config user.name 'github-actions[bot]'
+                  git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                  git config http.version HTTP/1.1
+                  git config core.autocrlf false
+                  # Keep committed bytes, even when upstream attributes request normalization.
+                  printf '* -text -filter -working-tree-encoding -ident\n' > .git/info/attributes
+                  git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+                  git remote add upstream "https://github.com/$UPSTREAM.git"
+                  auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+                  echo "::add-mask::$auth"
+                  git config "http.https://github.com/$GITHUB_REPOSITORY.git.extraheader" "Authorization: Basic $auth"
+
+                  retry git fetch --no-tags origin "refs/heads/$FORK_BRANCH:refs/remotes/origin/$FORK_BRANCH"
+                  retry git fetch --no-tags upstream "refs/heads/$UPSTREAM_BRANCH:refs/remotes/upstream/$UPSTREAM_BRANCH"
+                  before=$(git rev-parse "refs/remotes/origin/$FORK_BRANCH")
+                  source=$(git rev-parse "refs/remotes/upstream/$UPSTREAM_BRANCH")
+                  git checkout --quiet --detach "$before"
+                  git diff --quiet
+                  if [[ -z "$SNAPSHOT_BASE" ]] && git merge-base --is-ancestor "$source" "$before"; then
                     echo "Already up to date with upstream."
                     exit 0
                   fi
-                  if ! git merge --no-ff --no-edit "upstream/$UPSTREAM_BRANCH"; then
-                    CONFLICTS=$(git diff --name-only --diff-filter=U)
-                    NON_WF=$(echo "$CONFLICTS" | grep -v "^\.github/workflows/" || true)
-                    if [ -n "$NON_WF" ]; then
-                      echo "::error::Non-workflow conflicts, manual handling needed: $NON_WF"
+
+                  if [[ -z "$SNAPSHOT_BASE" ]] && ! git merge-base "$before" "$source" >/dev/null; then
+                    echo '::error::No common ancestor. Inspect the upstream history before syncing.'
+                    exit 1
+                  fi
+                  before_count=$(git ls-tree -rz --name-only "$before" | tr -cd '\000' | wc -c)
+                  source_count=$(git ls-tree -rz --name-only "$source" | tr -cd '\000' | wc -c)
+                  if (( before_count > 5 && source_count * 100 < before_count * 30 )); then
+                    echo "::error::File count dropped sharply ($before_count -> $source_count)."
+                    exit 1
+                  fi
+
+                  if [[ -n "$SNAPSHOT_BASE" ]]; then
+                    # This fork tracks upstream snapshots and preserves both histories.
+                    last=$(git log --first-parent --fixed-strings --grep='Sync upstream snapshot (fork sync)' -n 1 --format=%H "$before")
+                    base="$SNAPSHOT_BASE"
+                    if [[ -n "$last" ]]; then base=$(git rev-parse "$last^2"); fi
+                    if ! git diff --quiet "$base" "$before" -- . ':(exclude).github/workflows'; then
+                      echo '::error::Local changes outside workflows since the last snapshot. Inspect before syncing.'
                       exit 1
                     fi
-                    git checkout --ours -- .github/workflows
-                    git add -A .github/workflows
+                    if git diff --quiet "$source" "$before" -- . ':(exclude).github/workflows'; then
+                      echo "Upstream snapshot already matches."
+                      exit 0
+                    fi
+                    git restore --source="$source" --staged --worktree -- .
+                  elif git merge --no-ff --no-commit --no-edit "$source"; then
+                    :
+                  else
+                    status=$?
+                    git rev-parse --quiet --verify MERGE_HEAD >/dev/null || exit "$status"
+                    git diff --name-only --diff-filter=U -z > .git/fork-sync-conflicts
+                    if [[ ! -s .git/fork-sync-conflicts ]]; then exit "$status"; fi
+                    while IFS= read -r -d '' path; do
+                      case "$path" in
+                        .github/workflows/*) ;;
+                        *) printf 'Non-workflow conflict in %q\n' "$path"; exit "$status" ;;
+                      esac
+                    done < .git/fork-sync-conflicts
+                  fi
+
+                  # Rebuild the frozen workflow subtree from the first parent.
+                  git rm -q -r -f --ignore-unmatch -- .github/workflows
+                  if git cat-file -e "$before:.github/workflows" 2>/dev/null; then
+                    git restore --source="$before" --staged --worktree -- .github/workflows
+                  fi
+                  git diff --cached --exit-code "$before" -- .github/workflows
+                  if [[ -n "$SNAPSHOT_BASE" ]]; then
+                    tree=$(git write-tree)
+                    result=$(git commit-tree "$tree" -p "$before" -p "$source" -m 'Sync upstream snapshot (fork sync)')
+                    git update-ref HEAD "$result" "$before"
+                  else
                     git commit --no-edit
                   fi
-                  # freeze .github/workflows at the pre-merge fork state
-                  PRE=$(git rev-parse HEAD^1)
-                  git diff-tree -r --name-only --diff-filter=A "$PRE" HEAD -- .github/workflows | while read -r f; do
-                    [ -n "$f" ] && git rm -q -f "$f"
-                  done
-                  git checkout "$PRE" -- .github/workflows
-                  if git diff --quiet HEAD; then
-                    echo "freeze: no workflow changes to revert"
-                  else
-                    git commit --amend --no-edit >/dev/null
-                  fi
-                  git diff --stat "$PRE" HEAD -- .github/workflows | grep -q . && {
-                    echo "::error::workflow freeze failed"; exit 1
-                  } || true
-                  git push origin "HEAD:${{ github.ref_name }}"
+                  git diff --exit-code "$before" HEAD -- .github/workflows
+
+                  anchor="refs/tags/backup/$(date -u +%F)"
+                  existing=$(retry git ls-remote --refs origin "$anchor")
+                  refspecs=("HEAD:refs/heads/$FORK_BRANCH")
+                  if [[ -z "$existing" ]]; then refspecs+=("$before:$anchor"); fi
+                  retry git push --atomic origin "${refspecs[@]}"
