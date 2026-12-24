@@ -2,7 +2,7 @@ name: Mirror upstream releases
 
 on:
     schedule:
-        - cron: '43 4 * * *'
+        - cron: '43 4 * * 3'
     workflow_dispatch:
 
 permissions:
@@ -30,6 +30,17 @@ jobs:
             - name: Mirror releases and resume missing assets
               shell: bash
               run: |
+                  set -euo pipefail
+                  if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+                    # Wednesday UTC, every second week from 2026-12-16. Allow for queued starts.
+                    now=$(date -u +%s)
+                    reference=$(date -u -d '2026-12-13' +%s)
+                    if (( ((now - reference) / 604800) % 2 != 0 )); then
+                      echo "Skipping this week of the biweekly schedule."
+                      exit 0
+                    fi
+                  fi
+
                   python3 -u - <<'PY'
                   import base64
                   import hashlib
