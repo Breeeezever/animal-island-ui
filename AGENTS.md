@@ -1,6 +1,6 @@
 # AGENTS.md — working in this repository
 
-animal-island-ui is a React 18 / 19 + TypeScript 5.7 component library (43 components, Less
+animal-island-ui is a React 18 / 19 + TypeScript 5.7 component library (44 components, Less
 Modules, Vite 7 library build, Vitest 4) inspired by a cozy island-style UI.
 Runtime dependencies are `classnames`, `naive-icons` (icons), and `dayjs` (dates).
 Everything else is a peerDependency or devDependency. MIT License.
@@ -28,7 +28,7 @@ doc in the same change.
 ## Verification
 
 ```bash
-npm run ci      # format:check + check:docs + lint + typecheck + test:run (unit + a11y) + build + check:bundle + check:types — must pass before any PR
+npm run ci      # format:check + check:tokens + check:docs + lint + typecheck + test:run (unit + a11y) + build + check:bundle + check:types — must pass before any PR
 npm run badges  # after coverage/component-count changes: regenerates badges in README.md + docs/README.zh-CN.md
 ```
 
@@ -57,11 +57,10 @@ by repo-relative path.
 
 `npm run check:docs` enforces: every component in `src/components/` is covered in both
 `docs/design-system/components/` and the skill's `references/components/` (which are also
-capped at 200 lines per file), and `docs/zh-CN/` mirrors `docs/`. Demo pages have **no**
-automated check — a new component must be registered in three places by hand:
-`demo/pageInfo.ts`, `demo/ComponentPage.tsx` (`PAGE_INFO` + `PAGES`), and
-`demo/HomePage.tsx` (`components` list). If a demo menu click shows a blank main area,
-check `ComponentPage.tsx`'s internal `PAGE_INFO` first.
+capped at 200 lines per file), and `docs/zh-CN/` mirrors `docs/`. Check
+[demo registration](docs/development/component-development.md#demo-registration)
+manually. If a menu click shows a blank main area, check the key in both
+`demo/pageInfo.ts` (`PAGE_INFO`) and `demo/ComponentPage.tsx` (`PAGES`).
 
 ## Comments
 

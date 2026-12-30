@@ -21,7 +21,7 @@ Issues and pull requests are welcome.
 4. Push your branch (`git push origin feature/my-feature`).
 5. Open a pull request describing what changed and why.
 
-`npm run ci` is `format:check` + `check:docs` + `lint` + `typecheck` + `test:run` + `build` + `check:bundle` + `check:types`.
+`npm run ci` is `format:check` + `check:tokens` + `check:docs` + `lint` + `typecheck` + `test:run` + `build` + `check:bundle` + `check:types`.
 `test:run` runs the unit tests and the accessibility suite in one go. It has to be green before a PR is reviewed.
 
 ## Git Hooks
@@ -64,7 +64,7 @@ The full script list is in [repository-structure.md](./repository-structure.md).
 ## Before You Open the PR
 
 - New or changed component? Follow [component-development.md](./component-development.md), including its documentation
-  sync matrix and the four demo registration points.
+  sync matrix and demo registration steps.
 - Changed component count or coverage? Run `npm run badges` so `README.md` and `docs/README.zh-CN.md` stay in sync.
 - Changed an English file under `docs/`? Update its `docs/zh-CN/` counterpart in the same commit — `npm run check:docs`
   fails otherwise.

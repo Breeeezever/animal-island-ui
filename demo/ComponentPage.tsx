@@ -43,12 +43,15 @@ import CountdownDemo from './components/Countdown';
 import CountUpDemo from './components/CountUp';
 import TimeDemo from './components/Time';
 import CarouselDemo from './components/Carousel';
+import UptimeBarDemo from './components/UptimeBar';
 import SkillDemo from './components/Skill';
+import ThemeDemo from './components/Theme';
 import { PAGE_INFO } from './pageInfo';
+import { useIsMobile } from './tools';
 import { ChartAllDemo, CHART_DEMO_PAGES } from './components/Chart';
 const pageDescStyle: React.CSSProperties = {
     fontSize: 14,
-    color: '#794f27',
+    color: 'var(--animal-text-color)',
     marginBottom: 20,
 };
 
@@ -103,7 +106,9 @@ const PAGES: Record<string, React.FC> = {
     countup: CountUpDemo,
     time: TimeDemo,
     carousel: CarouselDemo,
+    'uptime-bar': UptimeBarDemo,
     skill: SkillDemo,
+    theme: ThemeDemo,
 };
 
 // ============================================
@@ -131,6 +136,7 @@ interface ComponentPageProps {
 const ComponentPage: React.FC<ComponentPageProps> = ({ activeKey, skillIntro = false }) => {
     const Page = PAGES[activeKey];
     const info = PAGE_INFO[activeKey];
+    const compactTitle = useIsMobile(481);
 
     // 根据 activeKey 固定映射一种颜色，切换页面时变色但同一页面不随机抖动
     const titleColor =
@@ -140,7 +146,11 @@ const ComponentPage: React.FC<ComponentPageProps> = ({ activeKey, skillIntro = f
 
     return (
         <>
-            <Title size="large" color={titleColor} style={{ marginBottom: 30, marginLeft: 18 }}>
+            <Title
+                size={compactTitle ? 'middle' : 'large'}
+                color={titleColor}
+                style={{ marginBottom: 30, marginLeft: compactTitle ? 12 : 18 }}
+            >
                 {info.title}
             </Title>
             <div style={{ ...pageDescStyle, minHeight: 40 }}>

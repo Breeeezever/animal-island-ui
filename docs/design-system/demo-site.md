@@ -1,5 +1,9 @@
 # Demo Site
 
+On component pages the [theme switch](./themes.md) sits at the top right above 1060px, in the sidebar from 768px through 1060px and in the navigation drawer on smaller screens. The demo saves the preference under `animal-island-ui:theme`.
+
+Under **指南**, **Theme 明暗模式** (`#/theme`) shows the same interactive checklist in two fixed theme scopes. Both previews share task progress and stack on narrow screens. The local example starts in system mode. Its switch updates only that example and the code you can copy, leaving the site preference unchanged.
+
 These specs describe the demo and documentation site, not the shipped library. They are the actual layout values of `demo/App.tsx`, kept so the full page effect can be reproduced.
 
 ## Overall layout
@@ -89,15 +93,29 @@ backdrop-filter: blur(8px);
 border-bottom: 1px solid #e8e2d6;
 z-index: 50;
 
-/* Button */ font-size: 20px; color: #725d42; padding: 4px 8px; border-radius: 8px;
+/* Centered Animal Island UI title */
+font-family: 'GROBOLD', Nunito, sans-serif;
+font-size: 18px; font-weight: 800; color: var(--animal-text-body);
 
-/* Main content padding-top */ 68px;
+/* Back and menu buttons with a 28px ArrowLeftIcon and a 24px MenuIcon */
+width: 44px; height: 44px; padding: 0; border-radius: 50%;
+/* ArrowLeftIcon */ fill: var(--animal-bg-highlight);
+
+/* Main content */
+padding-top: 68px;
+scroll-padding-top: 52px;
+
+/* At 480px and below, the page ribbon uses Title's middle size and a 12px left margin. */
 
 /* Drawer */
 width: 240px; z-index: 99;
 box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15);
 /* Mask */ background: rgba(0, 0, 0, 0.35); z-index: 98;
 ```
+
+The DatePicker, Notification, Pagination and Select demos reduce section padding to 12px at viewport widths up to 480px. Title tags wrap as a group. The two Select placeholder examples wrap onto separate lines when space is tight. Date range fields fit the available width up to 300px and use the small size below 360px.
+
+Wide API tables scroll within their own frames. At content widths up to 600px, code blocks reserve a row for the copy button. At 520px and below, Pagination keeps page numbers together and moves the total and page size selector or jump input below them. The table example uses the same pagination layout.
 
 ## Home page
 

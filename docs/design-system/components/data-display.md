@@ -1,5 +1,7 @@
 # Data display — pixel spec
 
+[Theme behavior](../themes.md) · Text, borders, table surfaces and selected states use semantic colors. Calendar uses `--animal-picker-outside` for adjacent months. Code panels keep their syntax hues. Color literals below describe light mode.
+
 Exact values for the components that present content: Table, Pagination, CodeBlock, Tag, Badge, Image, Avatar, CountUp and Calendar.
 
 ## Table (dashed row rules, solid hover)
@@ -135,7 +137,7 @@ The styles in `src/components/Pagination/pagination.module.less` give the circul
 }
 .sizeOption { min-width: 108px; padding: 8px 26px; font-size: 13px; font-weight: 500; }
 .sizeOption:hover, .sizeOptionActive { font-weight: 700; }
-.sizeOptionActive::after { height: 14px; background: #ffcc00; border-radius: 7px; opacity: 0.3; }
+.sizeOptionActive::after { height: 14px; background: var(--animal-menu-marker); border-radius: 7px; }
 
 // Quick jumper input (showQuickJumper)
 .jumperInput {
@@ -169,7 +171,7 @@ Props:
 
 | name        | type            | default | description                                                                                    |
 | ----------- | --------------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `code`      | `string`        | —       | **required**; raw source string. JSX/TS code is tokenized and highlighted; lines starting with a shell command (`npm/yarn/pnpm/npx/node/git/...`) are highlighted as shell instead |
+| `code`      | `string`        | —       | **required**. Raw source with automatic JSX/TS or shell highlighting. |
 | `style`     | `CSSProperties` | —       | merged over the default dark theme                                              |
 | `className` | `string`        | —       | custom class name                                                               |
 | `copyable`  | `boolean`       | `true`  | shows the copy button                                                           |
@@ -209,7 +211,9 @@ When the copy button is visible and the consumer has not supplied custom `paddin
 | operator  | `#d4b896` | `{}[]();,` and `+-\*/=<>&\|^~?:` etc.                                     |
 | default   | `#e8d5bc` | everything else                                                           |
 
-The top-right copy button uses the Clipboard API and reports `已复制` or `复制失败`; set `copyable={false}` to hide it. There is no `language` prop, line numbers or soft wrapping. When the first line starts with a shell command (`npm/yarn/pnpm/npx/node/git/cd/ls/...`), the block switches to shell highlighting: command names in the `jsx` colour, known subcommands (`install/add/build/git commit/...`) in `string`, flags (`-x` / `--flag`) in `operator`, `//` comments in italic `comment`; package/argument names stay in the default colour. Other non-JS/TS code is coloured by the generic rules and may render inaccurately.
+The top-right copy button uses the Clipboard API and reports `已复制` or `复制失败`. Set `copyable={false}` to hide it. There is no `language` prop or line numbering. Lines do not wrap by default.
+
+If any line starts with a recognised command such as `npm install`, `git clone` or `skills add`, the entire block uses shell highlighting. Command names use the `jsx` colour, known subcommands use `string`, flags use `operator` and `//` comments use italic `comment`. Package names and arguments keep the default colour. Other languages use the generic JSX/TS rules and may render inaccurately.
 
 ## Tag (pill, 12-colour palette)
 
@@ -622,9 +626,9 @@ Source: `src/components/Avatar/avatar.module.less`. A `<span>` that shows either
 .placeholder { border: 2px solid var(--animal-bg-color); }
 ```
 
-**Text/icon placeholder** — content colour is the teal primary on a light-teal primary-bg; the 2px `--animal-bg-color` (#f8f8f0) border gives the "sticker" separation. Font size per preset is 14 / 16 / 20px; for numeric sizes it derives as `max(12, round(size * 0.4))`. **`gap` auto-shrink**: after mount the `.string` width is measured and, when it exceeds `size - gap * 2`, the font scales down by that ratio (`useLayoutEffect` → `setScale`) — text avatars only. Passing a naive-icons component as `children` (element type is a function component) creates an icon avatar that shares the `icon` rendering path (no shrink measurement); string/number children are text avatars.
+**Text/icon placeholder** — text uses the primary color and default icon strokes use `--animal-icon-color` on the primary-bg surface; the 2px `--animal-bg-color` (#f8f8f0) border gives the "sticker" separation. Font size per preset is 14 / 16 / 20px; for numeric sizes it derives as `max(12, round(size * 0.4))`. **`gap` auto-shrink**: after mount the `.string` width is measured and, when it exceeds `size - gap * 2`, the font scales down by that ratio (`useLayoutEffect` → `setScale`) — text avatars only. When the first child is a plain function component, Avatar renders that child alone as the icon. A single naive-icons child, including a `forwardRef` or `memo` component, uses the same rendering path as `icon` and skips text measurement. Strings, numbers and text wrapped in `memo` or `forwardRef` keep text semantics.
 
-**Image loading** — an `<img>` fills the box (`object-fit: cover`, no padding). On `error` the component re-renders the placeholder (icon, defaulting to the naive-icons `UserIcon`, or `children`) unless `onError` returns `false`. `src` change resets the load state. The img carries `alt` when provided, `alt=""` (decorative) otherwise; the bare default icon exposes `role="img"` + `aria-label="avatar"`.
+**Image loading** — an `<img>` fills the box (`object-fit: cover`, no padding). On `error` the component re-renders the placeholder (icon, defaulting to the naive-icons `UserIcon`, or `children`) unless `onError` returns `false`. `src` change resets the load state. The img carries `alt` when provided, `alt=""` (decorative) otherwise; icon avatars expose `role="img"` and default to `aria-label="avatar"` unless overridden.
 
 **Avatar.Group** — `display: inline-flex` on a `.group` wrapper; avatars overlap via `margin-left: calc(-1 * var(--avatar-group-gap))` with the gap variable set inline from the `gap` prop (default 8px). Each avatar keeps a 2px `--animal-bg-color` ring so the overlap reads as deliberate stacking, not clipping. `maxCount` slices children and renders a `+N` pill (`styles.avatar` + `placeholder`, style overridable via `maxStyle`); group-level `size`/`shape` are cloned into children that don't set their own. `Avatar.Group` also works as a static property on `Avatar` (convenience alias).
 
@@ -901,3 +905,48 @@ without `ss` hides the seconds column); each column is a scrollable list of pill
 
 **Interaction:** keyboard Enter/Space/ArrowDown opens, Enter confirms, Esc closes; `hourStep` / `minuteStep` /
 `secondStep` filter the column options.
+
+## UptimeBar (capsule history status strip)
+
+Source: `src/components/UptimeBar/UptimeBar.tsx` + `uptime-bar.module.less`.
+
+A compact horizontal strip of full-pill (`border-radius: 999px`) time-slot capsules for service availability history or
+probe latency/packet-loss monitoring. Colors come strictly from semantic theme tokens so light and dark modes adapt
+automatically.
+
+```ts
+type UptimeBarStatus = 'operational' | 'degraded' | 'outage' | 'maintenance' | 'unknown';
+type UptimeBarSize = 'small' | 'middle' | 'large';
+```
+
+**Geometry & sizes:**
+
+| Size | Track height | Maximum gap | Bar shape |
+| --- | --- | --- | --- |
+| `small` | `20px` | `2px` | `min-width: 0; border-radius: 999px` |
+| `middle` (default) | `28px` | `3px` | `min-width: 0; border-radius: 999px` |
+| `large` | `36px` | `4px` | `min-width: 0; border-radius: 999px` |
+
+The track uses equal-width CSS Grid columns. Each gap is capped at 40% of the track width divided by the number of slots, so narrow tracks shrink both bars and gaps while retaining every slot.
+
+**Status tokens:**
+- `operational`: `--animal-success-color` (hover `--animal-success-color-hover`)
+- `degraded`: `--animal-warning-color` (hover `--animal-warning-color-hover`)
+- `outage`: `--animal-error-color` (hover `--animal-error-color-hover`)
+- `maintenance`: `--animal-primary-color` (hover `--animal-primary-color-hover`)
+- `unknown`: `--animal-indicator` (hover `--animal-border-control`)
+- Per-item `color` overrides the semantic bar color and tooltip dot color.
+
+**Tooltip & footer:**
+- A single tooltip sits 12px above the track. When it cannot fit above and there is more room below, the panel and its 8px diamond pointer flip. Placement accounts for the visual viewport, clipping ancestors and vertical `scroll-padding` on the document root and nested scroll containers. Percentages, including those in `calc()`, use the corresponding scrollport height.
+- While open, the tooltip responds to scrolling, track movement and resizing of the track, tooltip or clipping containers. Clamp it horizontally in the track's local coordinates so it stays aligned under CSS scaling. Inset the pointer near the edges.
+- The panel uses `--animal-tooltip-bg`, a 2px `--animal-tooltip-border` border, a 16px radius, `box-shadow: 0 4px 14px 0 var(--animal-shadow-raised)` and `max-width: min(260px, 100%)`. Description text uses `--animal-text-body` in light mode and `--animal-text-color-secondary` in dark mode.
+- Priority: `item.tooltip` → `tooltipRender(item, index)` → default layout (label + pure-CSS status dot & status text + optional description). Returning `null`, `undefined`, `false` or `''` hides the panel. Numeric `0` remains visible. Setting `tooltip={false}` disables all tooltips.
+- `Escape` dismisses the tooltip without moving focus. A hover-only tooltip preserves the focused control's default key behavior. When the pointer leaves the track, restore the focused bar's highlight, tooltip and `aria-describedby` unless the user dismissed them.
+- The optional footer hides when `startLabel`, `summary` and `endLabel` are all unset. Dashed rules (`1px dashed --animal-border-subtle`) shrink before labels wrap, with gaps capped at `min(8px, 3%)`.
+
+**Motion & accessibility:**
+- Hover/focus scales the bar to `scaleY(1.14)` (`transform-origin: center bottom`) over `0.18s cubic-bezier(0.4, 0, 0.2, 1)`. Keyboard focus draws `2px solid var(--animal-focus-ring)` with `2px` offset.
+- Optional staggered entry animation (`animated`, default `true`) rises from `scaleY(0.35)` with total stagger capped at `240ms`; `prefers-reduced-motion: reduce` disables all animations and hover transforms.
+- Root uses `role="group"` with roving `tabIndex` across bar `<button>` elements (`ArrowLeft` / `ArrowRight` / `Home` / `End` move focus, `Escape` dismisses the tooltip, `aria-describedby` links the active bar to `role="tooltip"`).
+- On data updates, the highlight and keyboard tab stop follow the stable item `key`, falling back to the index for unkeyed slots. Numeric `1` and string `'1'` identify distinct slots. Moving the active item reports its new index via `onActiveChange`. Removing it clears the highlight and reports `(null, null)`.

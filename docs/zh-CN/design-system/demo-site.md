@@ -1,5 +1,9 @@
 # Demo Site
 
+组件页的[主题切换](./themes.md)在宽度超过 1060px 时位于右上角，768px 至 1060px 时位于侧栏，更窄时位于导航抽屉中。示例站使用 `animal-island-ui:theme` 保存偏好。
+
+**指南**下的 **Theme 明暗模式**（`#/theme`）用固定的亮色与暗色主题展示同一份任务清单。两份预览共享任务进度，窄屏下改为上下排列。局部示例默认跟随系统，切换时只更新该区域和可复制的代码，保留站点的主题偏好。
+
 以下规范描述的是 Demo 与文档站，不属于发布的组件库。它们是 `demo/App.tsx` 的实际布局数值，保留下来用于还原完整页面效果。
 
 ## 整体布局
@@ -89,15 +93,29 @@ backdrop-filter: blur(8px);
 border-bottom: 1px solid #e8e2d6;
 z-index: 50;
 
-/* 按钮 */ font-size: 20px; color: #725d42; padding: 4px 8px; border-radius: 8px;
+/* 居中的 Animal Island UI 标题 */
+font-family: 'GROBOLD', Nunito, sans-serif;
+font-size: 18px; font-weight: 800; color: var(--animal-text-body);
 
-/* 主内容区 padding-top */ 68px;
+/* 返回按钮使用 28px 的 ArrowLeftIcon，菜单按钮使用 24px 的 MenuIcon */
+width: 44px; height: 44px; padding: 0; border-radius: 50%;
+/* ArrowLeftIcon */ fill: var(--animal-bg-highlight);
+
+/* 主内容区 */
+padding-top: 68px;
+scroll-padding-top: 52px;
+
+/* 屏幕宽度不超过 480px 时，页面标题飘带使用 Title 的 middle 尺寸，左外边距为 12px。 */
 
 /* 抽屉 */
 width: 240px; z-index: 99;
 box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15);
 /* 遮罩 */ background: rgba(0, 0, 0, 0.35); z-index: 98;
 ```
+
+视口宽度不超过 480px 时，DatePicker、Notification、Pagination 和 Select 示例区的内边距缩小到 12px。标题旁的标签按组换行。空间不足时，Select 的两个自定义占位文本示例分行显示。日期范围框根据可用空间调整宽度，最大为 300px，视口宽度小于 360px 时使用小尺寸。
+
+较宽的 API 表格在各自的容器内横向滚动。示例区内容宽度不超过 600px 时，代码块为复制按钮预留一行。不超过 520px 时，分页示例将页码放在同一行，总条数与每页条数切换器或跳转框移到下一行。表格内置分页沿用同样的布局。
 
 ## HomePage
 

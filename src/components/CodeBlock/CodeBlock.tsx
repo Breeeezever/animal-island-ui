@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import styles from './code-block.module.less';
 
 const COLORS = {
-    comment: '#6b5e50',
+    comment: 'var(--animal-code-comment)',
     string: '#a8d4a0',
     keyword: '#d4a0e0',
     react: '#e06c75',
@@ -12,7 +12,7 @@ const COLORS = {
     jsx: '#f0a870',
     operator: '#d4b896',
     number: '#a8d4a0',
-    default: '#e8d5bc',
+    default: 'var(--animal-code-text)',
 };
 
 const codeBlockStyle: React.CSSProperties = {
@@ -20,14 +20,14 @@ const codeBlockStyle: React.CSSProperties = {
     width: '100%',
     margin: 0,
     padding: '20px 24px',
-    background: '#2b2118',
-    border: '1px solid #3d3028',
+    background: 'var(--animal-code-panel)',
+    border: '1px solid var(--animal-code-frame)',
     borderRadius: 20,
     fontSize: 14,
     lineHeight: 1.7,
     fontFamily: "'SF Mono', 'Fira Code', 'Cascadia Code', Consolas, monospace",
     fontWeight: 600,
-    color: '#e8d5bc',
+    color: 'var(--animal-code-text)',
     whiteSpace: 'pre' as const,
     overflow: 'auto' as const,
     tabSize: 4,
@@ -127,6 +127,8 @@ const renderTokens = (code: string, tokens: HighlightToken[]): React.ReactNode[]
     return result;
 };
 
+const SHELL_COMMAND = /^\s*(?:npm|yarn|pnpm|npx|node|git|cd|ls|mkdir|rm|cp|mv|skills(?=[ \t]+[\w-]))\b/m;
+
 // Shell 命令高亮：行首命令名（jsx 橙）、子命令（string 绿）、flag（operator 棕）、注释（斜体淡色），包名/参数保持默认色
 const highlightShell = (code: string): React.ReactNode[] => {
     const tokens: HighlightToken[] = [];
@@ -145,7 +147,7 @@ const highlightShell = (code: string): React.ReactNode[] => {
     };
 
     addPattern(/\/\/.*$/gm, COLORS.comment, true);
-    addPattern(/^\s*(npm|yarn|pnpm|npx|node|git|cd|ls|mkdir|rm|cp|mv)\b/gm, COLORS.jsx);
+    addPattern(SHELL_COMMAND, COLORS.jsx);
     addPattern(
         /(?<=\s)(install|add|remove|uninstall|run|start|dev|build|test|lint|publish|init|create|exec|global|link|upgrade|update|clone|commit|push|pull|checkout|branch|merge|rebase|status|log|diff)\b/g,
         COLORS.string
@@ -156,8 +158,6 @@ const highlightShell = (code: string): React.ReactNode[] => {
 
     return renderTokens(code, tokens);
 };
-
-const looksLikeShell = (code: string): boolean => /^\s*(npm|yarn|pnpm|npx|node|git|cd|ls|mkdir|rm|cp|mv)\b/m.test(code);
 
 export interface CodeBlockProps {
     /** 要高亮的 JSX / TypeScript 源码 */
@@ -240,7 +240,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ code, style, className, co
                 style={{ ...codeBlockStyle, ...(copyButtonSpacing ? { paddingRight: 96 } : null), ...preStyle }}
                 className={className}
             >
-                {looksLikeShell(code) ? highlightShell(code) : highlightJSX(code)}
+                {SHELL_COMMAND.test(code) ? highlightShell(code) : highlightJSX(code)}
             </pre>
             {copyable && (
                 <button

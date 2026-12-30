@@ -1,5 +1,7 @@
 # Data display — 精确样式规范
 
+[主题行为](../themes.md) · 文字、边框、表格表面与选中态采用语义色。Calendar 中相邻月份的日期使用 `--animal-picker-outside`。代码面板保留语法高亮色相。下文色值用于亮色模式。
+
 承载内容展示的组件：Table、Pagination、CodeBlock、Tag、Badge、Image、Avatar、CountUp、Calendar 的精确取值
 
 ## Table（虚线行分隔，纯色 hover）
@@ -135,7 +137,7 @@ padding: 10px 16px 8px;
 }
 .sizeOption { min-width: 108px; padding: 8px 26px; font-size: 13px; font-weight: 500; }
 .sizeOption:hover, .sizeOptionActive { font-weight: 700; }
-.sizeOptionActive::after { height: 14px; background: #ffcc00; border-radius: 7px; opacity: 0.3; }
+.sizeOptionActive::after { height: 14px; background: var(--animal-menu-marker); border-radius: 7px; }
 
 // 快速跳转输入框（showQuickJumper）
 .jumperInput {
@@ -169,7 +171,7 @@ Props：
 
 | name        | type            | default | 说明                                                                     |
 | ----------- | --------------- | ------- | ------------------------------------------------------------------------ |
-| `code`      | `string`        | —       | **必填**；原始源码字符串。JSX/TS 代码自动分词高亮；以 shell 命令（`npm/yarn/pnpm/npx/node/git/...`）开头的行则按 shell 高亮 |
+| `code`      | `string`        | —       | **必填**。原始源码，自动识别 JSX/TS 或 shell 并高亮。 |
 | `style`     | `CSSProperties` | —       | 会合并覆盖默认深色主题                               |
 | `className` | `string`        | —       | 自定义类名                                           |
 | `copyable`  | `boolean`       | `true`  | 是否显示复制按钮                                     |
@@ -209,7 +211,9 @@ tab-size: 4;
 | operator  | `#d4b896` | `{}[]();,` 和 `+-\*/=<>&\|^~?:` 等                                 |
 | default   | `#e8d5bc` | 其余文本                                                           |
 
-右上角复制按钮使用 Clipboard API，并显示“已复制”或“复制失败”反馈；传入 `copyable={false}` 可隐藏。不支持 `language` prop、行号或折行。当首行以 shell 命令（`npm/yarn/pnpm/npx/node/git/cd/ls/...`）开头时，代码块自动切换为 shell 高亮：命令名用 `jsx` 色，已知子命令（`install/add/build/git commit/...`）用 `string` 色，flag（`-x` / `--flag`）用 `operator` 色，`//` 注释为斜体 `comment` 色；包名/参数保持默认色。其他非 JS/TS 代码会按通用规则着色，显示可能不准确。
+右上角复制按钮使用 Clipboard API，显示“已复制”或“复制失败”反馈。传入 `copyable={false}` 可隐藏按钮。组件不提供 `language` 属性和行号，默认不折行。
+
+只要有一行以可识别的命令（如 `npm install`、`git clone` 或 `skills add`）开头，整个代码块就使用 shell 高亮。命令名用 `jsx` 色，已知子命令用 `string` 色，选项用 `operator` 色，`//` 注释用斜体和 `comment` 色。包名和参数保持默认色。其他语言使用通用的 JSX/TS 规则，着色可能不准确。
 
 ## Tag（胶囊标签，12 色调色板）
 
@@ -622,9 +626,9 @@ stampYear?: string; // 发行年份，如「2026」 — 右上角照片上
 .placeholder { border: 2px solid var(--animal-bg-color); }
 ```
 
-**文字 / 图标占位** —— 内容为青绿主色，落在浅青 primary-bg 上；2px `--animal-bg-color`（#f8f8f0）描边形成「贴纸」分离感。预设字号 14 / 16 / 20px；数字尺寸按 `max(12, round(size * 0.4))` 推导。**`gap` 自动缩小**：挂载后测量 `.string` 宽度，超过 `size - gap * 2` 时按比例缩小字号（`useLayoutEffect` → `setScale`）——仅文字头像。将 naive-icons 图标组件作为 `children`（元素 type 为函数组件）会创建图标头像，与 `icon` 走同一渲染路径（不参与缩小测量）；字符串 / 数字 children 为文字头像。
+**文字 / 图标占位** —— 文字使用主色，默认图标描边使用 `--animal-icon-color`，底色为 primary-bg；2px `--animal-bg-color`（#f8f8f0）描边形成「贴纸」分离感。预设字号 14 / 16 / 20px；数字尺寸按 `max(12, round(size * 0.4))` 推导。**`gap` 自动缩小**：挂载后测量 `.string` 宽度，超过 `size - gap * 2` 时按比例缩小字号（`useLayoutEffect` → `setScale`）——仅文字头像。若首个子元素是普通函数组件，Avatar 只将该元素作为图标显示。单个 naive-icons 子元素（包括 `forwardRef`、`memo` 组件）与 `icon` 使用相同的图标渲染路径，跳过文字测量。字符串、数字以及使用 `memo` 或 `forwardRef` 包装的文字保留文本语义。
 
-**图片加载** —— `<img>` 铺满（`object-fit: cover`，无内边距）。`error` 时重渲染为占位（图标，缺省 naive-icons `UserIcon`，或 `children`），除非 `onError` 返回 `false`。`src` 变化重置加载状态。img 带 `alt`（缺省 `alt=""` 为装饰性图片）；纯默认图标暴露 `role="img"` + `aria-label="avatar"`。
+**图片加载** —— `<img>` 铺满（`object-fit: cover`，无内边距）。`error` 时重渲染为占位（图标，缺省 naive-icons `UserIcon`，或 `children`），除非 `onError` 返回 `false`。`src` 变化重置加载状态。img 带 `alt`（缺省 `alt=""` 为装饰性图片）；图标头像使用 `role="img"`，默认的 `aria-label="avatar"` 可由调用方覆盖。
 
 **Avatar.Group** —— `.group` 外壳 `display: inline-flex`；头像通过 `margin-left: calc(-1 * var(--avatar-group-gap))` 相互叠加，gap 变量由 `gap` prop（默认 8px）内联设置。每个头像保留 2px `--animal-bg-color` 描边，让叠加读作「刻意堆叠」而非「裁切」。`maxCount` 裁切子级并渲染 `+N` 胶囊（`styles.avatar` + `placeholder`，可用 `maxStyle` 覆盖样式）；组级 `size` / `shape` 会克隆注入到未显式指定的子 Avatar。`Avatar.Group` 也可经 `Avatar` 静态属性访问（便捷别名）。
 
@@ -868,3 +872,46 @@ background: #fffbe7;      /* 无边框，同 Input */
 触发区实时更新；Esc / 点击外部丢弃待选值。按 Esc 后，即使在退场期间立即按 Enter，也不会提交已取消的时间。
 
 **交互：** 键盘 Enter/空格/下箭头展开，Enter 确认，Esc 关闭；`hourStep` / `minuteStep` / `secondStep` 过滤列选项。
+
+## UptimeBar（胶囊历史状态条）
+
+源码：`src/components/UptimeBar/UptimeBar.tsx` + `uptime-bar.module.less`。
+
+紧凑的横向全圆角胶囊（`border-radius: 999px`）时间片状态条，适用于服务可用率历史展示或服务器探针延迟 / 丢包监控。全部颜色严格使用语义主题 Token，自动适配亮色与暗色主题。
+
+```ts
+type UptimeBarStatus = 'operational' | 'degraded' | 'outage' | 'maintenance' | 'unknown';
+type UptimeBarSize = 'small' | 'middle' | 'large';
+```
+
+**几何尺寸：**
+
+| 尺寸 | 轨道高度 | 最大间距 | 状态条形态 |
+| --- | --- | --- | --- |
+| `small` | `20px` | `2px` | `min-width: 0; border-radius: 999px` |
+| `middle`（默认） | `28px` | `3px` | `min-width: 0; border-radius: 999px` |
+| `large` | `36px` | `4px` | `min-width: 0; border-radius: 999px` |
+
+轨道采用等宽 CSS Grid 列。每个间距不超过轨道宽度的 `40% / 时间片数量`，窄容器中柱宽与间距一起收缩，保留全部时间片。
+
+**状态色 Token：**
+- `operational`：`--animal-success-color`（悬停 `--animal-success-color-hover`）
+- `degraded`：`--animal-warning-color`（悬停 `--animal-warning-color-hover`）
+- `outage`：`--animal-error-color`（悬停 `--animal-error-color-hover`）
+- `maintenance`：`--animal-primary-color`（悬停 `--animal-primary-color-hover`）
+- `unknown`：`--animal-indicator`（悬停 `--animal-border-control`）
+- 单点 `color` 覆盖对应状态条及默认气泡圆点颜色。
+
+**气泡与底部汇总：**
+- 所有时间片共用一个气泡，默认位于轨道上方 12px。上方放不下且下方空间更大时，气泡翻到下方，8px 菱形箭头随之翻转。定位时考虑可视视口、裁剪内容的祖先容器，以及文档根元素和嵌套滚动容器垂直方向的 `scroll-padding`。百分比（包括 `calc()` 中的百分比）按对应滚动区域的可视高度计算。
+- 气泡打开后，滚动、轨道位移以及轨道、气泡或裁剪容器的尺寸变化都会触发重新定位。按轨道局部坐标将气泡水平约束在轨道内，确保 CSS 缩放后仍然对齐。箭头靠近边缘时向内收。
+- 气泡背景使用 `--animal-tooltip-bg`，边框为 2px 的 `--animal-tooltip-border`，圆角为 16px，阴影为 `0 4px 14px 0 var(--animal-shadow-raised)`，最大宽度为 `min(260px, 100%)`。说明文字在亮色模式下使用 `--animal-text-body`，暗色模式下使用 `--animal-text-color-secondary`。
+- 渲染优先级：`item.tooltip` → `tooltipRender(item, index)` → 默认布局（时间标签 + 纯 CSS 状态圆点与文案 + 可选补充说明）。返回 `null`、`undefined`、`false` 或空字符串时隐藏气泡。数字 `0` 仍正常显示。传入 `tooltip={false}` 可禁用所有气泡。
+- 按 `Escape` 可关闭气泡，焦点保持原位。仅悬浮时，保留焦点所在控件的默认按键行为。鼠标移出轨道时恢复焦点所在时间片的高亮、气泡与 `aria-describedby` 关联。用户主动关闭后，移出时不再恢复。
+- 底部汇总栏在 `startLabel`、`summary` 和 `endLabel` 均未传入时隐藏。空间不足时先缩短分隔虚线（`1px dashed --animal-border-subtle`），再让标签换行，间距上限为 `min(8px, 3%)`。
+
+**动效与无障碍：**
+- 悬停或聚焦时以底部为原点平滑放大至 `scaleY(1.14)`（`0.18s cubic-bezier(0.4, 0, 0.2, 1)`）。键盘焦点绘制 `2px solid var(--animal-focus-ring)` 暖黄焦点环（`offset: 2px`）。
+- 可选入场交错动画（`animated`，默认 `true`）从 `scaleY(0.35)` 升起，总交错上限 `240ms`；系统开启 `prefers-reduced-motion: reduce` 时自动关闭全部动效与缩放。
+- 根节点声明 `role="group"`，内部时间片 `<button>` 采用 roving `tabIndex`（`ArrowLeft` / `ArrowRight` / `Home` / `End` 切换焦点，`Escape` 关闭气泡，当前激活项经 `aria-describedby` 关联 `role="tooltip"`）。
+- 数据更新时，高亮和键盘焦点入口跟随时间片的稳定 `key`，未传 `key` 时按下标匹配。数字 `1` 和字符串 `'1'` 对应不同时间片。高亮项移动后通过 `onActiveChange` 通知新下标，移除时清除高亮并通知 `(null, null)`。
